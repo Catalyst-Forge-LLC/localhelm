@@ -34,6 +34,7 @@ export {
 	confirmNamedLine,
 	fleetWriteIds,
 	fleetWriteLabel,
+	gitSummaryLabel,
 	globalInstallLine,
 	globalTargetVersion,
 	globalWriteLabel,

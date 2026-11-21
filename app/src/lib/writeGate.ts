@@ -17,6 +17,7 @@ export {
 	commitCountLabel,
 	fleetWriteIds,
 	fleetWriteLabel,
+	gitSummaryLabel,
 	nextCutVersion,
 	landPluginApplyOk,
 	plainGitError,

@@ -1,5 +1,6 @@
 import { bumpTriple, compareSemver, type BumpKind } from './semver.js';
 import { isGitOwnershipError } from './gitTrustDisplay.js';
+import { plainGitError } from './plainError.js';
 
 /** Git fields the dashboard and plans both have. No Node imports — safe for the Svelte bundle. */
 export type GateGit = {
@@ -217,6 +218,27 @@ export function nextCutVersion(row: PublishGateRow, kind: BumpKind = 'patch'): s
 export function commitCountLabel(n: number | null | undefined): string {
 	if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return '';
 	return `${n} commit${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * One git line for a row: branch, dirt, then how the branch stands against origin.
+ * A row offers one main action, so a dirty repo shows Commit; this line still has to say commits are waiting.
+ */
+export function gitSummaryLabel(row: { missing?: boolean; git: GateGit }): string {
+	const git = row.git;
+	if (row.missing) return 'folder missing';
+	if (!git.repo) return 'not a git repo';
+	if (git.error) return plainGitError(git.error);
+	const parts = [git.branch ?? 'detached', git.dirty ? 'dirty' : 'clean'];
+	if (!git.origin) parts.push(git.backup ? 'backup only' : 'no origin');
+	else if (git.ahead == null || git.behind == null) {
+		if (git.branch && !git.detached) parts.push('no upstream');
+	} else if (!git.ahead && !git.behind) parts.push('in sync');
+	else {
+		if (git.ahead) parts.push(`${commitCountLabel(git.ahead)} to push`);
+		if (git.behind) parts.push(`${git.behind} behind origin`);
+	}
+	return parts.join(' · ');
 }
 
 export function fleetWriteLabel(

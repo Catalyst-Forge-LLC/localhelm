@@ -59,6 +59,7 @@
 		commitCountLabel,
 		fleetWriteIds,
 		fleetWriteLabel,
+		gitSummaryLabel,
 		behindPinPublisherIds,
 		nextCutVersion,
 		plainGitError,
@@ -2327,13 +2328,7 @@
 	}
 
 	function gitSummary(row: Project): string {
-		if (row.missing) return 'folder missing';
-		if (!row.git.repo) return 'not a git repo';
-		if (row.git.error) return plainGitError(row.git.error);
-		const parts = [row.git.branch ?? 'detached', row.git.dirty ? 'dirty' : 'clean'];
-		if (!row.git.origin) parts.push(row.git.backup ? 'backup only' : 'no origin');
-		else if (!row.git.ahead && !row.git.behind) parts.push('in sync');
-		return parts.join(' · ');
+		return gitSummaryLabel(row);
 	}
 
 	function candidateFolderLabel(row: ScanListRow): string {

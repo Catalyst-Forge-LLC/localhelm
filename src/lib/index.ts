@@ -182,6 +182,7 @@ export {
 	commitCountLabel,
 	fleetWriteIds,
 	fleetWriteLabel,
+	gitSummaryLabel,
 	nextCutVersion,
 	plainGitError,
 	plainPluginError,

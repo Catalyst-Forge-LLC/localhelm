@@ -15,6 +15,7 @@ import {
 	needsGlobal,
 	fleetWriteIds,
 	fleetWriteLabel,
+	gitSummaryLabel,
 	landPluginApplyOk,
 	plainGitError,
 	plainPluginError,
@@ -60,6 +61,44 @@ function row(partial: Partial<PublishGateRow> = {}): PublishGateRow {
 		...partial,
 	};
 }
+
+describe('gitSummaryLabel', () => {
+	it('says commits are waiting even when the row leads with Commit', () => {
+		const dirtyAhead = row({ git: git({ dirty: true, ahead: 3 }) });
+		assert.deepEqual(fleetWriteIds(dirtyAhead), ['commit', 'push']);
+		assert.equal(gitSummaryLabel(dirtyAhead), 'main · dirty · 3 commits to push');
+		assert.equal(gitSummaryLabel(row({ git: git({ ahead: 1 }) })), 'main · clean · 1 commit to push');
+	});
+
+	it('names behind, diverged, and in sync', () => {
+		assert.equal(gitSummaryLabel(row()), 'main · clean · in sync');
+		assert.equal(gitSummaryLabel(row({ git: git({ behind: 2 }) })), 'main · clean · 2 behind origin');
+		assert.equal(
+			gitSummaryLabel(row({ git: git({ dirty: true, ahead: 1, behind: 4 }) })),
+			'main · dirty · 1 commit to push · 4 behind origin',
+		);
+	});
+
+	it('does not call a branch in sync when origin was never compared', () => {
+		assert.equal(gitSummaryLabel(row({ git: git({ ahead: null, behind: null }) })), 'main · clean · no upstream');
+		assert.equal(
+			gitSummaryLabel(row({ git: git({ branch: undefined, detached: true, ahead: null, behind: null }) })),
+			'detached · clean',
+		);
+		assert.equal(gitSummaryLabel(row({ git: git({ origin: undefined }) })), 'main · clean · no origin');
+		assert.equal(
+			gitSummaryLabel(row({ git: git({ origin: undefined, backup: 'D:/mirrors/x.git' }) })),
+			'main · clean · backup only',
+		);
+	});
+
+	it('keeps the plain states for a missing folder, a non-repo, and a git error', () => {
+		assert.equal(gitSummaryLabel(row({ missing: true })), 'folder missing');
+		assert.equal(gitSummaryLabel(row({ git: git({ repo: false }) })), 'not a git repo');
+		const failed = row({ git: git({ error: 'fatal: detected dubious ownership in repository' }) });
+		assert.equal(gitSummaryLabel(failed), plainGitError('fatal: detected dubious ownership in repository'));
+	});
+});
 
 describe('plainGitError', () => {
 	it('shortens SSH publickey denial', () => {
