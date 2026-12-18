@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,21 +7,42 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { acquireJobLock, clearStaleJobLock, isPidAlive, parseJobLockHolder } from './lock.js';
 
+function liveOtherPid(): Promise<{ pid: number; stop: () => void }> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+		child.once('error', reject);
+		child.once('spawn', () => resolve({ pid: child.pid ?? 0, stop: () => child.kill() }));
+	});
+}
+
 describe('job lock', () => {
-	it('holds one job at a time', async () => {
+	it('lets the same process wait its turn', async () => {
 		const root = await mkdtemp(path.join(tmpdir(), 'localhelm-lock-'));
 		const first = await acquireJobLock(root);
-		await assert.rejects(() => acquireJobLock(root), /another localhelm job/);
+		let secondReady = false;
+		const pending = acquireJobLock(root).then((lock) => {
+			secondReady = true;
+			return lock;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		assert.equal(secondReady, false);
 		await first.release();
-		const second = await acquireJobLock(root);
+		const second = await pending;
+		assert.equal(secondReady, true);
 		await second.release();
 	});
 
-	it('names a live holder pid', async () => {
+	it('names a live holder pid from another process', async () => {
 		const root = await mkdtemp(path.join(tmpdir(), 'localhelm-lock-'));
-		const first = await acquireJobLock(root);
-		await assert.rejects(() => acquireJobLock(root), new RegExp(`pid ${process.pid}`));
-		await first.release();
+		const other = await liveOtherPid();
+		try {
+			const dir = path.join(root, '.localhelm');
+			await mkdir(dir, { recursive: true });
+			await writeFile(path.join(dir, 'job.lock'), `${other.pid}\n2026-09-14T00:00:00.000Z\n`, 'utf8');
+			await assert.rejects(() => acquireJobLock(root), new RegExp(`pid ${other.pid}`));
+		} finally {
+			other.stop();
+		}
 	});
 
 	it('steals a leftover lock when the pid is gone', async () => {

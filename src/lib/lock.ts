@@ -44,6 +44,13 @@ function isEexist(err: unknown): boolean {
 	return Boolean(err && typeof err === 'object' && 'code' in err && String((err as { code: unknown }).code) === 'EEXIST');
 }
 
+/** Same-process callers wait here. A different live pid still fails immediately. */
+const waiters = new Map<string, Promise<void>>();
+
+function lockKey(lockPath: string): string {
+	return process.platform === 'win32' ? lockPath.toLowerCase() : lockPath;
+}
+
 function heldMessage(lockPath: string, holder: JobLockHolder | null): string {
 	if (holder) {
 		return `another localhelm job holds ${lockPath} (pid ${holder.pid} since ${holder.at}). Stop that process, or delete the file if it is leftover.`;
@@ -72,26 +79,50 @@ export async function clearStaleJobLock(
 	return { path: lockPath, cleared: true, pid: holder.pid };
 }
 
-export async function acquireJobLock(workspaceRoot: string): Promise<JobLock> {
-	const dir = helmStateDir(workspaceRoot);
-	await mkdir(dir, { recursive: true });
-	const lockPath = toPosix(path.join(dir, 'job.lock'));
+async function takeFileLock(lockPath: string, workspaceRoot: string): Promise<void> {
 	try {
 		await createLockFile(lockPath);
+		return;
 	} catch (err) {
 		if (!isEexist(err)) throw err;
-		const stale = await clearStaleJobLock(workspaceRoot);
-		if (!stale.cleared) {
+	}
+	const stale = await clearStaleJobLock(workspaceRoot);
+	if (!stale.cleared) {
+		throw new Error(heldMessage(lockPath, await readJobLockHolder(lockPath)));
+	}
+	try {
+		await createLockFile(lockPath);
+	} catch (retry) {
+		if (isEexist(retry)) {
 			throw new Error(heldMessage(lockPath, await readJobLockHolder(lockPath)));
 		}
-		try {
-			await createLockFile(lockPath);
-		} catch (retry) {
-			if (isEexist(retry)) {
-				throw new Error(heldMessage(lockPath, await readJobLockHolder(lockPath)));
-			}
-			throw retry;
-		}
+		throw retry;
+	}
+}
+
+export async function acquireJobLock(workspaceRoot: string): Promise<JobLock> {
+	const dir = helmStateDir(workspaceRoot);
+	const lockPath = toPosix(path.join(dir, 'job.lock'));
+	const key = lockKey(lockPath);
+	const previous = waiters.get(key) ?? Promise.resolve();
+	let releaseWaiter: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		releaseWaiter = resolve;
+	});
+	waiters.set(
+		key,
+		previous.then(() => gate).then(
+			() => undefined,
+			() => undefined,
+		),
+	);
+	await previous;
+	try {
+		await mkdir(dir, { recursive: true });
+		await takeFileLock(lockPath, workspaceRoot);
+	} catch (err) {
+		releaseWaiter();
+		throw err;
 	}
 	return {
 		path: lockPath,
@@ -100,6 +131,8 @@ export async function acquireJobLock(workspaceRoot: string): Promise<JobLock> {
 				await unlink(lockPath);
 			} catch {
 				/* already gone */
+			} finally {
+				releaseWaiter();
 			}
 		},
 	};

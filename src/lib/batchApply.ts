@@ -37,8 +37,15 @@ export async function runNamedBatch(
 	return failed;
 }
 
+/** One line per distinct reason. Names that failed the same way share that line. */
 export function joinBatchFailures(failed: readonly NamedBatchFailure[]): string {
-	return failed.map((row) => `${row.name}: ${row.reason}`).join(' · ');
+	const groups = new Map<string, string[]>();
+	for (const row of failed) {
+		const names = groups.get(row.reason);
+		if (names) names.push(row.name);
+		else groups.set(row.reason, [row.name]);
+	}
+	return [...groups.entries()].map(([reason, names]) => `${names.join(', ')}: ${reason}`).join('\n');
 }
 
 /** Ids that do not yet have a result row (reload leftover / Land remaining). */

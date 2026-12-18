@@ -106,6 +106,7 @@
 		stopping = false,
 	}: Props = $props();
 
+	const failLines = $derived(failNote.split('\n').map((line) => line.trim()).filter(Boolean));
 	const showPhases = $derived(itemPhases.some((phase) => phase !== 'pending'));
 	const groups = $derived(buildConfirmRoster(items, itemKeys, itemPhases, itemKinds));
 	const liveId = $derived(
@@ -659,7 +660,13 @@
 			</ul>
 		{/if}
 		{@render diffPreview(preview)}
-		{#if failNote}
+		{#if failLines.length > 1}
+			<ul class="fail-note">
+				{#each failLines as line, i (i)}
+					<li>{line}</li>
+				{/each}
+			</ul>
+		{:else if failNote}
 			<p class="fail-note">{failNote}</p>
 		{/if}
 		{#if children}
@@ -1342,6 +1349,14 @@
 		font-size: 0.8rem;
 		line-height: 1.4;
 		overflow-wrap: anywhere;
+	}
+
+	ul.fail-note {
+		padding-left: 1.1rem;
+	}
+
+	ul.fail-note li + li {
+		margin-top: 0.45rem;
 	}
 
 	.mark {

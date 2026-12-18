@@ -15,6 +15,15 @@ describe('runNamedBatch', () => {
 		assert.equal(joinBatchFailures(failed), 'b: nope');
 	});
 
+	it('puts each distinct failure on its own line and groups a repeated reason', () => {
+		const text = joinBatchFailures([
+			{ name: 'dictawhisper', reason: 'lock held' },
+			{ name: 'exoMetaCortex', reason: 'lock held' },
+			{ name: 'launch-campaign', reason: 'dirty tree' },
+		]);
+		assert.equal(text, 'dictawhisper, exoMetaCortex: lock held\nlaunch-campaign: dirty tree');
+	});
+
 	it('stops before the next name when shouldStop is set', async () => {
 		const seen: string[] = [];
 		await assert.rejects(
