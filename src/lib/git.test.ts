@@ -8,6 +8,11 @@ import {
 	applyPush,
 	countCommitsSinceVersion,
 	parseRemoteFetchUrls,
+	parseOriginHead,
+	defaultBranchFromRefs,
+	safeBranchName,
+	planSwitch,
+	applySwitch,
 	planFetch,
 	planPull,
 	parseNameStatus,
@@ -29,6 +34,47 @@ async function gitRepo(dir: string): Promise<void> {
 	assert.equal(runGit(dir, ['add', 'README.md']).ok, true);
 	assert.equal(runGit(dir, ['commit', '-m', 'init']).ok, true);
 }
+
+describe('default branch', () => {
+	it('reads origin/HEAD and prefers main over master', () => {
+		assert.equal(parseOriginHead('ref: refs/remotes/origin/main\n'), 'main');
+		assert.equal(parseOriginHead('ref: refs/remotes/origin/feature/foo\n'), 'feature/foo');
+		assert.equal(parseOriginHead('not a ref\n'), undefined);
+		assert.equal(defaultBranchFromRefs(['origin/master', 'master']), 'master');
+		assert.equal(defaultBranchFromRefs(['main', 'origin/master']), 'main');
+		assert.equal(safeBranchName('main'), 'main');
+		assert.equal(safeBranchName('-main'), undefined);
+		assert.equal(safeBranchName('foo..bar'), undefined);
+	});
+
+	it('switches a clean feature branch back and refuses a dirty tree', async () => {
+		const root = await mkdtemp(path.join(tmpdir(), 'localhelm-switch-'));
+		const repo = path.join(root, 'haulout');
+		await mkdir(repo);
+		await gitRepo(repo);
+		const base = runGit(repo, ['branch', '--show-current']).stdout.trim();
+		assert.equal(runGit(repo, ['switch', '-c', 'feature']).ok, true);
+		const loaded: LoadedManifest = {
+			manifestPath: path.join(root, 'localhelm.fleet.json'),
+			workspaceRoot: root,
+			manifest: { workspaceRoot: '.', projects: [{ id: 'haulout', path: 'haulout' }] },
+		};
+		const planned = await planSwitch(loaded, ['haulout']);
+		assert.equal(planned[0]?.action, 'switch');
+		assert.equal(planned[0]?.from, 'feature');
+		assert.equal(planned[0]?.to, base);
+		const applied = applySwitch(root, planned[0]!);
+		assert.equal(applied.reason, `switched to ${base}`);
+		assert.equal(runGit(repo, ['branch', '--show-current']).stdout.trim(), base);
+
+		assert.equal(runGit(repo, ['switch', 'feature']).ok, true);
+		await writeFile(path.join(repo, 'dirty.txt'), 'x\n');
+		const dirty = await planSwitch(loaded, ['haulout']);
+		assert.equal(dirty[0]?.action, 'skip');
+		assert.equal(dirty[0]?.reason, 'dirty');
+		assert.equal(runGit(repo, ['branch', '--show-current']).stdout.trim(), 'feature');
+	});
+});
 
 describe('push ahead preview', () => {
 	it('parses commit subjects and name-status lines', () => {
@@ -90,9 +136,13 @@ describe('git jobs', () => {
 			workspaceRoot: root,
 			manifest: { workspaceRoot: '.', projects: [{ id: 'widget', path: 'widget' }] },
 		};
-		const fetchRows = await planFetch(loaded);
+		const notes: string[] = [];
+		const fetchRows = await planFetch(loaded, undefined, (progress) => {
+			notes.push(`${progress.phase} ${progress.done}/${progress.total} ${progress.id}`);
+		});
 		assert.equal(fetchRows[0]?.action, 'skip');
 		assert.equal(fetchRows[0]?.reason, 'no origin');
+		assert.deepEqual(notes, ['checking 1/1 widget']);
 		const pullRows = await planPull(loaded);
 		assert.equal(pullRows[0]?.action, 'skip');
 		assert.equal(pullRows[0]?.reason, 'no origin');
@@ -122,13 +172,24 @@ describe('git jobs', () => {
 		const root = await mkdtemp(path.join(tmpdir(), 'localhelm-fetch-pool-'));
 		const status = await runGitAsync(root, ['--version']);
 		assert.equal(status.ok, true);
-		const rows = await applyFetches(root, [
-			{ id: 'missing', path: 'nope', action: 'skip', reason: 'missing' },
-			{ id: 'also', path: 'also', action: 'skip', reason: 'no origin' },
-		]);
+		const notes: string[] = [];
+		const rows = await applyFetches(
+			root,
+			[
+				{ id: 'missing', path: 'nope', action: 'skip', reason: 'missing' },
+				{ id: 'also', path: 'also', action: 'skip', reason: 'no origin' },
+			],
+			2,
+			(progress) => notes.push(`${progress.done}/${progress.total} ${progress.id}`),
+		);
 		assert.deepEqual(
 			rows.map((row) => row.reason),
 			['missing', 'no origin'],
+		);
+		assert.equal(notes.length, 2);
+		assert.deepEqual(
+			notes.map((line) => line.replace(/^\d\/2 /, '')).sort(),
+			['also', 'missing'],
 		);
 	});
 

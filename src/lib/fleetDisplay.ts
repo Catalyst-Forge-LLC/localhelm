@@ -110,17 +110,67 @@ export function bridgeGaugeFrac(count: number, need: number): number {
 /** Circumference of the 14px-radius HUD dial. */
 export const BRIDGE_GAUGE_C = 2 * Math.PI * 14;
 
+export type FetchProgress = {
+	phase: 'checking' | 'fetching';
+	done: number;
+	total: number;
+	id: string;
+};
+
+/** Keel and confirm copy while origins are checked, then fetched. Counts are 1-based. */
+export function fetchProgressLabel(progress: FetchProgress): string {
+	const verb = progress.phase === 'checking' ? 'checking origins' : 'fetching remotes';
+	return `${verb} (${progress.done} of ${progress.total}) · ${progress.id}`;
+}
+
+function fetchFailureLine(reason: string | undefined): string {
+	const text = (reason ?? 'fetch failed')
+		.split(/\r?\n/)
+		.map((part) => part.trim())
+		.find((part) => part && !/^to (?:https?:\/\/|git@)/i.test(part));
+	return (text || 'fetch failed').slice(0, 180);
+}
+
+/** Null when every fetch row was fetched. Skips (no origin, no git) are not failures. */
+export function fetchFailureSummary(rows: { id?: string; action?: string; reason?: string }[]): string | null {
+	const failed = rows.filter((row) => row.action === 'fetch' && row.reason !== 'fetched' && row.id);
+	if (!failed.length) return null;
+	const shown = failed.slice(0, 3).map((row) => `${row.id}: ${fetchFailureLine(row.reason)}`);
+	const more = failed.length > shown.length ? ` · ${failed.length - shown.length} more` : '';
+	const noun = failed.length === 1 ? 'remote did not fetch' : 'remotes did not fetch';
+	return `${failed.length} ${noun}. ${shown.join(' · ')}${more}`;
+}
+
+export type BridgeIdlePart = { text: string; action?: 'fetch-remotes' };
+
+/** Keel idle pieces. Order: Fleet N · hidden · remotes · stale · npm */
+export function bridgeIdleParts(input: BridgeIdleInput): BridgeIdlePart[] {
+	if (input.noFleet) {
+		return [
+			{
+				text: input.demo ? 'Demo · No fleet yet · Add projects on Today' : 'No fleet yet · Add projects on Today',
+			},
+		];
+	}
+	const parts: BridgeIdlePart[] = [
+		{ text: input.demo ? `Demo · Fleet ${input.fleetCount}` : `Fleet ${input.fleetCount}` },
+	];
+	if ((input.hiddenCount ?? 0) > 0) parts.push({ text: `${input.hiddenCount} hidden` });
+	parts.push(
+		input.fetchedAt
+			? { text: `remotes fetched ${input.fetchedAt}` }
+			: { text: 'remotes not fetched this session', action: 'fetch-remotes' },
+	);
+	if ((input.staleCount ?? 0) > 0) parts.push({ text: `${input.staleCount} could not be read` });
+	parts.push({ text: input.npmUser ? `npm ${input.npmUser}` : 'npm not signed in' });
+	return parts;
+}
+
 /** Keel idle copy. Order: Fleet N · hidden · remotes · stale · npm */
 export function bridgeIdleLine(input: BridgeIdleInput): string {
-	if (input.noFleet) {
-		return input.demo ? 'Demo · No fleet yet · Add projects on Today' : 'No fleet yet · Add projects on Today';
-	}
-	const parts = input.demo ? [`Demo · Fleet ${input.fleetCount}`] : [`Fleet ${input.fleetCount}`];
-	if ((input.hiddenCount ?? 0) > 0) parts.push(`${input.hiddenCount} hidden`);
-	parts.push(input.fetchedAt ? `remotes fetched ${input.fetchedAt}` : 'remotes not fetched this session');
-	if ((input.staleCount ?? 0) > 0) parts.push(`${input.staleCount} could not be read`);
-	parts.push(input.npmUser ? `npm ${input.npmUser}` : 'npm not signed in');
-	return parts.join(' · ');
+	return bridgeIdleParts(input)
+		.map((part) => part.text)
+		.join(' · ');
 }
 
 export function bridgeServeHeading(input: {

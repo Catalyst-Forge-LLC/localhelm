@@ -15,6 +15,8 @@ import {
 	needsGlobal,
 	fleetWriteIds,
 	fleetWriteLabel,
+	checkoutNotice,
+	gitBranchCue,
 	gitSummaryLabel,
 	landPluginApplyOk,
 	plainGitError,
@@ -89,6 +91,25 @@ describe('gitSummaryLabel', () => {
 		assert.equal(
 			gitSummaryLabel(row({ git: git({ origin: undefined, backup: 'D:/mirrors/x.git' }) })),
 			'main · clean · backup only',
+		);
+	});
+
+	it('flags a checkout that is not the default branch', () => {
+		assert.equal(gitBranchCue(git()), null);
+		assert.deepEqual(gitBranchCue(git({ branch: 'feature', defaultBranch: 'main' })), {
+			current: 'feature',
+			target: 'main',
+		});
+		assert.deepEqual(gitBranchCue(git({ branch: undefined, detached: true, defaultBranch: 'main' })), {
+			current: 'detached',
+			target: 'main',
+		});
+		assert.equal(
+			checkoutNotice([
+				{ id: 'haulout', git: git({ branch: 'feature', defaultBranch: 'main' }) },
+				{ id: 'localhelm', git: git() },
+			]),
+			'haulout is on feature, not main. localhelm is on main',
 		);
 	});
 

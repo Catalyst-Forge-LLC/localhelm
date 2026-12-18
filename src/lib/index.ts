@@ -234,6 +234,9 @@ export type { ActivityDay, ActivityMonth } from './activityDays.js';
 export {
 	bridgeGaugeFrac,
 	bridgeIdleLine,
+	bridgeIdleParts,
+	fetchFailureSummary,
+	fetchProgressLabel,
 	fleetProjectMeta,
 	fleetVersionLabel,
 	fleetVersionNote,
@@ -252,13 +255,15 @@ export {
 	applyFetches,
 	applyPull,
 	applyPush,
+	applySwitch,
 	countCommitsSinceVersion,
 	planFetch,
 	planPull,
 	planPush,
+	planSwitch,
 	requirePushIds,
 } from './git.js';
-export type { GitJobRow } from './git.js';
+export type { GitJobRow, SwitchJobRow } from './git.js';
 export { IGNORE_FILE_NAME, loadScanIgnore } from './ignorefile.js';
 export { resolveUserPath } from './paths.js';
 export { JobCancelledError, isJobCancelled, stoppedJobMessage } from './jobCancel.js';

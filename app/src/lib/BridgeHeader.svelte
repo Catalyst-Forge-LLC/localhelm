@@ -3,7 +3,7 @@
 	import IconButton from './IconButton.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import { activitySparkCaption } from './activityDays';
-	import { BRIDGE_GAUGE_C, bridgeGaugeFrac, bridgeIdleLine, type BridgeGauge, type HeaderNeedChip } from './fleetDisplay';
+	import { BRIDGE_GAUGE_C, bridgeGaugeFrac, bridgeIdleLine, bridgeIdleParts, type BridgeGauge, type HeaderNeedChip } from './fleetDisplay';
 	import type { NeedFilter } from './dashboardTypes';
 
 	let {
@@ -33,6 +33,7 @@
 		onLamp,
 		onGauge,
 		onAdd,
+		onFetchRemotes,
 		noFleet = false,
 		demoBoard = false,
 		children,
@@ -63,6 +64,7 @@
 		onLamp: (filter: NeedFilter) => void;
 		onGauge: (id: BridgeGauge['id']) => void;
 		onAdd?: () => void;
+		onFetchRemotes?: () => void;
 		noFleet?: boolean;
 		demoBoard?: boolean;
 		children: import('svelte').Snippet;
@@ -86,6 +88,18 @@
 		}
 		return 'Reading fleet…';
 	});
+	const keelParts = $derived.by(() => {
+		if (busy || statusNote || error || !statusReady) return null;
+		return bridgeIdleParts({
+			fleetCount,
+			hiddenCount,
+			fetchedAt,
+			staleCount,
+			npmUser,
+			noFleet,
+			demo: demoBoard,
+		});
+	});
 	const keelKind = $derived.by(() => {
 		if (busy) return 'busy';
 		if (statusNote) return 'info';
@@ -99,7 +113,20 @@
 <header class="bridge">
 	<div class="bridge-bays">
 		<div class="bridge-keel status-rail" data-bridge="keel" aria-live="polite">
-			<p class="line {keelKind}" class:live={reading}>{keelText}</p>
+			<p class="line {keelKind}" class:live={reading}>
+				{#if keelParts}
+					{#each keelParts as part, i (part.text)}
+						{#if i > 0}<span> · </span>{/if}
+						{#if part.action === 'fetch-remotes' && onFetchRemotes}
+							<button type="button" class="keel-fetch" onclick={onFetchRemotes}>{part.text}</button>
+						{:else}
+							<span>{part.text}</span>
+						{/if}
+					{/each}
+				{:else}
+					{keelText}
+				{/if}
+			</p>
 		</div>
 		<div class="bridge-ident hud-frame" data-bridge="ident">
 			<div class="brand">

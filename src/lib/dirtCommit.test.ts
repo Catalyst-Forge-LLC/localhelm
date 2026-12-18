@@ -10,6 +10,7 @@ import {
 	commitDraftDestination,
 	discoverOllanetServer,
 	fallbackCommitMessage,
+	embeddingModelName,
 	ollamaCommitMessage,
 	parseStatusPorcelain,
 	pickOllanetServer,
@@ -177,6 +178,60 @@ describe('dirtCommit helpers', () => {
 			assert.equal(drafted.model, 'llama3.2:latest');
 			assert.equal(drafted.host, '127.0.0.1:11434');
 			assert.equal(destination, 'http://127.0.0.1:11434');
+		});
+	});
+
+	it('skips an embedding model and drafts with the next chat model', async () => {
+		await withoutOllamaEnv(async () => {
+			assert.equal(embeddingModelName('qwen3-embedding:0.6b'), true);
+			assert.equal(embeddingModelName('nomic-embed-text-v2-moe:latest'), true);
+			assert.equal(embeddingModelName('gemma4:12b'), false);
+			const used: string[] = [];
+			const drafted = await ollamaCommitMessage('prompt', {
+				ollamaTags: async () => [
+					{ name: 'qwen3-embedding:0.6b' },
+					{ name: 'nomic-embed-text-v2-moe:latest' },
+					{ name: 'gemma4:12b' },
+				],
+				ollamaChat: async (opts) => {
+					used.push(opts.model);
+					if (/embed/i.test(opts.model)) throw new Error('Ollama HTTP 400 Bad Request: {"error":"\\"qwen3-embedding:0.6b\\" does not support chat"}');
+					return { content: 'Note the lease bind.', thinking: '', chunk: {} };
+				},
+			});
+			assert.deepEqual(used, ['gemma4:12b']);
+			assert.ok(!('error' in drafted));
+			assert.equal(drafted.model, 'gemma4:12b');
+		});
+	});
+
+	it('tries the next model when a non-embedding name still cannot chat', async () => {
+		await withoutOllamaEnv(async () => {
+			const used: string[] = [];
+			const drafted = await ollamaCommitMessage('prompt', {
+				ollamaTags: async () => [{ name: 'custom-encoder:latest' }, { name: 'llama3.2:latest' }],
+				ollamaChat: async (opts) => {
+					used.push(opts.model);
+					if (opts.model.startsWith('custom-encoder')) {
+						throw new Error('Ollama HTTP 400 Bad Request: {"error":"\\"custom-encoder\\" does not support chat"}');
+					}
+					return { content: 'Add the note.', thinking: '', chunk: {} };
+				},
+			});
+			assert.deepEqual(used, ['custom-encoder:latest', 'llama3.2:latest']);
+			assert.ok(!('error' in drafted));
+			assert.equal(drafted.model, 'llama3.2:latest');
+		});
+	});
+
+	it('refuses an embedding model named in LOCALHELM_OLLAMA_MODEL', async () => {
+		await withoutOllamaEnv(async () => {
+			process.env.LOCALHELM_OLLAMA_MODEL = 'qwen3-embedding:0.6b';
+			const drafted = await ollamaCommitMessage('prompt', {
+				ollamaChat: async () => { throw new Error('chat must not be called'); },
+			});
+			assert.ok('error' in drafted);
+			assert.match(drafted.error, /qwen3-embedding:0.6b embeds text/);
 		});
 	});
 

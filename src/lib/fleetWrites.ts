@@ -12,6 +12,7 @@ export type GateGit = {
 	/** IngotVault / local mirror. Never treated as origin. */
 	backup?: string;
 	branch?: string;
+	defaultBranch?: string;
 	ahead: number | null;
 	behind: number | null;
 	error?: string;
@@ -239,6 +240,35 @@ export function gitSummaryLabel(row: { missing?: boolean; git: GateGit }): strin
 		if (git.behind) parts.push(`${git.behind} behind origin`);
 	}
 	return parts.join(' · ');
+}
+
+/**
+ * A checkout that is not the repo's default branch.
+ * `current` is the branch name, or `detached` when HEAD is not a branch.
+ * `target` is set when we know which branch to check out.
+ */
+export function gitBranchCue(git: GateGit): { current: string; target?: string } | null {
+	if (!git.repo || git.error) return null;
+	const target = git.defaultBranch?.trim() || undefined;
+	if (git.detached || !git.branch) {
+		return target ? { current: 'detached', target } : { current: 'detached' };
+	}
+	if (!target || git.branch === target) return null;
+	return { current: git.branch, target };
+}
+
+/** One sentence per repo for Ship and Publish confirms. Names the branch, and the default when they differ. */
+export function checkoutNotice(rows: { id: string; git?: GateGit }[]): string {
+	const lines: string[] = [];
+	for (const row of rows) {
+		const git = row.git;
+		if (!git?.repo || git.error) continue;
+		const cue = gitBranchCue(git);
+		if (cue?.target) lines.push(`${row.id} is on ${cue.current}, not ${cue.target}`);
+		else if (git.branch) lines.push(`${row.id} is on ${git.branch}`);
+		else if (git.detached) lines.push(`${row.id} is detached`);
+	}
+	return lines.join('. ');
 }
 
 export function fleetWriteLabel(

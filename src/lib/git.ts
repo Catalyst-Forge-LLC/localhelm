@@ -119,6 +119,78 @@ export function resolveGitCommonDir(projectRoot: string): string | null {
 	return gitdir;
 }
 
+/** `origin/main` from `ref: refs/remotes/origin/main`. */
+export function parseOriginHead(text: string): string | undefined {
+	const ref = /^ref:\s+refs\/remotes\/origin\/(\S+)\s*$/m.exec(text.trim());
+	const name = ref?.[1];
+	if (!name || !safeBranchName(name)) return undefined;
+	return name;
+}
+
+/** Prefer main, then master, from short ref names such as `main` or `origin/main`. */
+export function defaultBranchFromRefs(names: readonly string[]): string | undefined {
+	const set = new Set(names.map((name) => name.trim()).filter(Boolean));
+	if (set.has('origin/main') || set.has('main')) return 'main';
+	if (set.has('origin/master') || set.has('master')) return 'master';
+	return undefined;
+}
+
+/** Branch names we will pass to `git switch`. Rejects options, traversal, and reflog syntax. */
+export function safeBranchName(name: string): string | undefined {
+	if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(name)) return undefined;
+	if (name.includes('..') || name.endsWith('/') || name.endsWith('.lock')) return undefined;
+	return name;
+}
+
+function originHeadAt(gitdir: string): string | undefined {
+	const file = path.join(gitdir, 'refs', 'remotes', 'origin', 'HEAD');
+	if (!existsSync(file)) return undefined;
+	return parseOriginHead(readFileSync(file, 'utf8'));
+}
+
+function defaultBranchOf(projectRoot: string): string | undefined {
+	const gitdir = resolveGitCommonDir(projectRoot);
+	const fromHead = gitdir ? originHeadAt(gitdir) : undefined;
+	if (fromHead) return fromHead;
+	const refs = runGitRead(projectRoot, [
+		'for-each-ref',
+		'--format=%(refname:short)',
+		'refs/heads/main',
+		'refs/heads/master',
+		'refs/remotes/origin/main',
+		'refs/remotes/origin/master',
+	]);
+	if (!refs.ok) return undefined;
+	return defaultBranchFromRefs(refs.stdout.split(/\r?\n/));
+}
+
+async function defaultBranchOfAsync(projectRoot: string): Promise<string | undefined> {
+	const gitdir = resolveGitCommonDir(projectRoot);
+	if (gitdir) {
+		try {
+			const fromHead = parseOriginHead(await readFile(path.join(gitdir, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8'));
+			if (fromHead) return fromHead;
+		} catch {
+			// No origin/HEAD yet. Fall through to local main/master.
+		}
+	}
+	const refs = await runGitReadAsync(projectRoot, [
+		'for-each-ref',
+		'--format=%(refname:short)',
+		'refs/heads/main',
+		'refs/heads/master',
+		'refs/remotes/origin/main',
+		'refs/remotes/origin/master',
+	]);
+	if (!refs.ok) return undefined;
+	return defaultBranchFromRefs(refs.stdout.split(/\r?\n/));
+}
+
+function withDefaultBranch(cell: GitCell, defaultBranch: string | undefined): GitCell {
+	if (!cell.repo || cell.error || !defaultBranch) return cell;
+	return { ...cell, defaultBranch };
+}
+
 function remotesFromConfig(projectRoot: string): { origin?: string; backup?: string } {
 	const gitdir = resolveGitCommonDir(projectRoot);
 	if (!gitdir) return {};
@@ -238,7 +310,8 @@ export function readGit(projectRoot: string, fetch = false): GitCell {
 	if (fetch) fetchError = fetchFailedReason(runGit(projectRoot, ['fetch', '--quiet', 'origin']));
 	const status = runGitRead(projectRoot, ['status', '--porcelain=v1', '-b']);
 	const remotes = status.ok ? remotesFromConfig(projectRoot) : {};
-	return gitFromStatus(status, remotes, fetchError);
+	const cell = gitFromStatus(status, remotes, fetchError);
+	return withDefaultBranch(cell, cell.repo && !cell.error ? defaultBranchOf(projectRoot) : undefined);
 }
 
 export async function readGitAsync(projectRoot: string, fetch = false): Promise<GitCell> {
@@ -246,7 +319,8 @@ export async function readGitAsync(projectRoot: string, fetch = false): Promise<
 	if (fetch) fetchError = fetchFailedReason(await runGitAsync(projectRoot, ['fetch', '--quiet', 'origin']));
 	const status = await runGitReadAsync(projectRoot, ['status', '--porcelain=v1', '-b']);
 	const remotes = status.ok ? await remotesFromConfigAsync(projectRoot) : {};
-	return gitFromStatus(status, remotes, fetchError);
+	const cell = gitFromStatus(status, remotes, fetchError);
+	return withDefaultBranch(cell, cell.repo && !cell.error ? await defaultBranchOfAsync(projectRoot) : undefined);
 }
 
 async function resolveVersionCommit(cwd: string, version: string): Promise<string | null> {
@@ -379,18 +453,29 @@ export function requirePushIds(ids: string[]): string[] {
 	return named;
 }
 
-export async function planFetch(loaded: LoadedManifest, onlyIds?: string[]): Promise<GitJobRow[]> {
+export async function planFetch(
+	loaded: LoadedManifest,
+	onlyIds?: string[],
+	onProgress?: (progress: { phase: 'checking'; done: number; total: number; id: string }) => void,
+): Promise<GitJobRow[]> {
 	const only = onlyIds?.length ? new Set(onlyIds) : null;
 	const listed = loaded.manifest.projects.filter((project) => !only || only.has(project.id));
+	const total = listed.length;
+	let done = 0;
 	return mapPool(listed, GIT_POOL, async (project) => {
 		const abs = joinRoot(loaded.workspaceRoot, project.path);
+		let row: GitJobRow;
 		if (!(await pathExists(abs))) {
-			return { id: project.id, path: project.path, action: 'skip' as const, reason: 'missing' };
+			row = { id: project.id, path: project.path, action: 'skip', reason: 'missing' };
+		} else {
+			const git = await readGitAsync(abs);
+			if (!git.repo) row = { id: project.id, path: project.path, action: 'skip', reason: 'no git' };
+			else if (!git.origin) row = { id: project.id, path: project.path, action: 'skip', reason: 'no origin' };
+			else row = { id: project.id, path: project.path, action: 'fetch' };
 		}
-		const git = await readGitAsync(abs);
-		if (!git.repo) return { id: project.id, path: project.path, action: 'skip' as const, reason: 'no git' };
-		if (!git.origin) return { id: project.id, path: project.path, action: 'skip' as const, reason: 'no origin' };
-		return { id: project.id, path: project.path, action: 'fetch' as const };
+		done += 1;
+		onProgress?.({ phase: 'checking', done, total, id: project.id });
+		return row;
 	});
 }
 
@@ -412,8 +497,16 @@ export async function applyFetches(
 	workspaceRoot: string,
 	rows: GitJobRow[],
 	concurrency = GIT_POOL,
+	onProgress?: (progress: { phase: 'fetching'; done: number; total: number; id: string }) => void,
 ): Promise<GitJobRow[]> {
-	return mapPool(rows, concurrency, (row) => applyFetchAsync(workspaceRoot, row));
+	const total = rows.length;
+	let done = 0;
+	return mapPool(rows, concurrency, async (row) => {
+		const result = await applyFetchAsync(workspaceRoot, row);
+		done += 1;
+		onProgress?.({ phase: 'fetching', done, total, id: row.id });
+		return result;
+	});
 }
 
 export async function planPull(loaded: LoadedManifest, onlyIds?: string[]): Promise<GitJobRow[]> {
@@ -487,6 +580,59 @@ export async function planPush(
 		}
 		return planPushOne(project.id, project.path, abs, preview);
 	});
+}
+
+export type SwitchJobRow = {
+	id: string;
+	path: string;
+	action: 'switch' | 'skip';
+	from?: string;
+	to?: string;
+	reason?: string;
+};
+
+async function planSwitchOne(id: string, relPath: string, abs: string): Promise<SwitchJobRow> {
+	const git = await readGitAsync(abs);
+	const base: SwitchJobRow = { id, path: relPath, action: 'skip' };
+	if (!git.repo) return { ...base, reason: 'no git' };
+	if (git.error) return { ...base, reason: plainGitError(git.error) };
+	if (git.busy) return { ...base, reason: git.busy };
+	const target = safeBranchName(git.defaultBranch ?? '');
+	if (!target) return { ...base, reason: 'no default branch' };
+	const from = git.detached || !git.branch ? 'detached' : git.branch;
+	if (from === target) return { ...base, from, to: target, reason: `already on ${target}` };
+	if (git.dirty) return { ...base, from, to: target, reason: 'dirty' };
+	return { ...base, action: 'switch', from, to: target, reason: `${from} → ${target}` };
+}
+
+export async function planSwitch(loaded: LoadedManifest, onlyIds: string[]): Promise<SwitchJobRow[]> {
+	return mapPool(onlyIds, GIT_POOL, async (id) => {
+		const project = loaded.manifest.projects.find((row) => row.id === id);
+		if (!project) return { id, path: '', action: 'skip' as const, reason: 'not enrolled' };
+		const abs = joinRoot(loaded.workspaceRoot, project.path);
+		if (!(await pathExists(abs))) {
+			return { id: project.id, path: project.path, action: 'skip' as const, reason: 'missing' };
+		}
+		return planSwitchOne(project.id, project.path, abs);
+	});
+}
+
+export function applySwitch(workspaceRoot: string, row: SwitchJobRow): SwitchJobRow {
+	if (row.action !== 'switch' || !row.to) return row;
+	const target = safeBranchName(row.to);
+	if (!target) return { ...row, action: 'skip', reason: 'no default branch' };
+	const abs = joinRoot(workspaceRoot, row.path);
+	const git = readGit(abs);
+	if (git.dirty) return { ...row, action: 'skip', reason: 'dirty' };
+	if (git.busy) return { ...row, action: 'skip', reason: git.busy };
+	const from = git.detached || !git.branch ? 'detached' : git.branch;
+	if (from === target) return { ...row, action: 'skip', from, to: target, reason: `already on ${target}` };
+	const local = runGitRead(abs, ['show-ref', '--verify', '--quiet', `refs/heads/${target}`]);
+	const result = local.ok
+		? runGit(abs, ['switch', target])
+		: runGit(abs, ['switch', '--track', `origin/${target}`]);
+	if (!result.ok) return { ...row, action: 'skip', reason: plainGitError(result.stderr || result.stdout) };
+	return { ...row, from, to: target, reason: `switched to ${target}` };
 }
 
 export function applyPush(workspaceRoot: string, row: GitJobRow): GitJobRow {

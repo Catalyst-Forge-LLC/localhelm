@@ -28,6 +28,7 @@
 	import '$lib/dashboard.css';
 	import AddProjectsModal from '$lib/AddProjectsModal.svelte';
 	import CellWait from '$lib/CellWait.svelte';
+	import GitSummary from '$lib/GitSummary.svelte';
 	import CrossChips from '$lib/CrossChips.svelte';
 	import Icon from '$lib/Icon.svelte';
 	import IconButton from '$lib/IconButton.svelte';
@@ -60,6 +61,7 @@
 		fleetWriteIds,
 		fleetWriteLabel,
 		gitSummaryLabel,
+		gitBranchCue,
 		behindPinPublisherIds,
 		nextCutVersion,
 		plainGitError,
@@ -87,7 +89,7 @@
 		type ConfirmPhase,
 	} from '$lib/confirmProgress';
 	import { applyWritePatches, digestFromProjects, writeReloadBusy, writeReloadPlan, type WritePatch, type WriteReloadMode } from '$lib/inventoryPatch';
-	import { bridgeServeHeading, fleetProjectMeta, fleetVersionLabel, headerNeedChips, type BridgeGauge } from '$lib/fleetDisplay';
+	import { bridgeServeHeading, fetchFailureSummary, fleetProjectMeta, fleetVersionLabel, fleetVersionNote, headerNeedChips, type BridgeGauge } from '$lib/fleetDisplay';
 	import { packagePrivacyHint } from '../../../src/lib/packagePrivacyDisplay.js';
 	import { npmPackageHref } from '$lib/npmPage';
 	import { formatActivityAt } from '$lib/formatTime';
@@ -129,6 +131,7 @@
 
 	let inventory = $state<Inventory | null>(null);
 	let tab = $state('today');
+	let fleetLayout = $state<'list' | 'cards'>('list');
 	let portPane = $state<PortPane>('leases');
 	let needFilter = $state<NeedFilter>('all');
 	let activityOpen = $state(false);
@@ -1438,17 +1441,33 @@
 		});
 	}
 
+	async function fetchAllRemotes(extras = true): Promise<void> {
+		const fleet = inventory?.projects.map((row) => row.id) ?? [];
+		if (!fleet.length) return;
+		await run('fetching remotes', async () => {
+			const data = (await callNdjson(
+				'/api/fetch',
+				{ method: 'POST', body: JSON.stringify({ ids: fleet, progress: true }) },
+				(event) => {
+					if (event.type === 'progress' && typeof event.label === 'string' && event.label.trim()) {
+						busy = event.label;
+					}
+				},
+			)) as { rows?: { id?: string; action?: string; reason?: string }[] };
+			const failed = fetchFailureSummary(data.rows ?? []);
+			await loadStatus({ extras, freshNpm: true });
+			if (failed) throw new Error(failed);
+			fetchedAt = new Date().toLocaleTimeString();
+		});
+	}
+
 	async function refresh(fetchRemotes = false, extras = true): Promise<void> {
-		await readQuiet(fetchRemotes ? 'fetching remotes' : 'reading packages', async () => {
-			const fleet = inventory?.projects.map((row) => row.id) ?? [];
-			if (fetchRemotes && fleet.length) {
-				statusNote = 'fetching remotes';
-				await call('/api/fetch', { method: 'POST', body: JSON.stringify({ ids: fleet }) });
-				fetchedAt = new Date().toLocaleTimeString();
-				await loadStatus({ extras, freshNpm: true });
-				return;
-			}
-			await loadStatus({ fetchRemotes, extras, freshNpm: true });
+		if (fetchRemotes) {
+			await fetchAllRemotes(extras);
+			return;
+		}
+		await readQuiet('reading packages', async () => {
+			await loadStatus({ extras, freshNpm: true });
 		});
 	}
 
@@ -1667,6 +1686,7 @@
 		startPull,
 		startPush,
 		startShip,
+		startSwitch,
 		startGlobal,
 		startPublish,
 		offerPublishOutcome,
@@ -2220,6 +2240,15 @@
 		});
 	}
 
+	function setFleetLayout(next: 'list' | 'cards'): void {
+		fleetLayout = next;
+		try {
+			localStorage.setItem('localhelm.fleet.layout', next);
+		} catch {
+			/* private mode */
+		}
+	}
+
 	function toggleFleetAll(on: boolean): void {
 		const next = { ...selectedIds };
 		for (const id of fleetIds) next[id] = on;
@@ -2330,6 +2359,35 @@
 	function gitSummary(row: Project): string {
 		return gitSummaryLabel(row);
 	}
+
+	function branchCue(row: Project): { current: string; target?: string } | null {
+		return gitBranchCue(row.git);
+	}
+
+	let fetchPrompted = $state(false);
+
+	function offerFetchRemotes(): void {
+		const n = inventory?.projects.length ?? fleetCount;
+		if (!n || demoBoard || confirmOpen) return;
+		offerConfirm({
+			title: 'Fetch remotes?',
+			hint: 'Ahead and behind stay on the last fetch. Refresh reads the checkouts on this machine and does not contact origin. Fetch remotes updates every enrolled origin. Nothing is merged or pushed.',
+			items: [`${n} repo${n === 1 ? '' : 's'}. This can take a minute.`],
+			confirmLabel: 'Fetch remotes',
+			canApply: true,
+			applyIds: ['fetch-remotes'],
+			run: () => {
+				void refresh(true);
+			},
+		});
+	}
+
+	$effect(() => {
+		if (fetchPrompted || fetchedAt || demoBoard || !statusReady || confirmOpen || busy) return;
+		if ((inventory?.projects.length ?? 0) === 0) return;
+		fetchPrompted = true;
+		offerFetchRemotes();
+	});
 
 	function candidateFolderLabel(row: ScanListRow): string {
 		const rel = row.path.replace(/\\/g, '/');
@@ -2613,6 +2671,8 @@
 		try {
 			const savedNpm = sessionStorage.getItem('localhelm.npmUser');
 			if (savedNpm) npmUser = savedNpm;
+			const savedLayout = localStorage.getItem('localhelm.fleet.layout');
+			if (savedLayout === 'cards' || savedLayout === 'list') fleetLayout = savedLayout;
 		} catch {
 			/* ignore */
 		}
@@ -2634,6 +2694,17 @@
 		if (event.key === 'Escape' && activityOpen && !confirmOpen && !addOpen && !addSitesOpen && !addFactsOpen) setActivityOpen(false);
 	}}
 />
+
+{#snippet layoutToggle()}
+	<div class="layout-toggle" role="group" aria-label="Layout">
+		<button type="button" class="chip" class:on={fleetLayout === 'list'} aria-pressed={fleetLayout === 'list'} onclick={() => setFleetLayout('list')}>
+			<Icon icon="lucide:list" /> List
+		</button>
+		<button type="button" class="chip" class:on={fleetLayout === 'cards'} aria-pressed={fleetLayout === 'cards'} onclick={() => setFleetLayout('cards')}>
+			<Icon icon="lucide:layout-grid" /> Cards
+		</button>
+	</div>
+{/snippet}
 
 <div class="shell helm-chart">
 	<BridgeHeader
@@ -2669,6 +2740,7 @@
 		onAdd={() => {
 			addOpen = true;
 		}}
+		onFetchRemotes={() => offerFetchRemotes()}
 		onGauge={(id) => {
 			if (id === 'fleet') setTab('fleet');
 			else if (id === 'sites') setTab('filepress');
@@ -2766,6 +2838,8 @@
 				{needActions}
 				{cascadeFor}
 				{gitSummary}
+				{branchCue}
+				onSwitchBranch={(id) => void startSwitch(id)}
 				{portLookCards}
 				{chipsFor}
 				filepressBoard={filepressBoard ? { ...filepressBoard, rows: visibleSiteRows } : null}
@@ -2800,8 +2874,15 @@
 					<div class="section-head">
 						<div>
 							<h2>Fleet</h2>
-							<p class="hint">Compare local and published versions, check Git state, and choose a next action. Select rows for bulk actions.</p>
+							<p class="hint">
+								{#if fleetLayout === 'cards'}
+									Each project is a card. Cards wrap with the window, about five to ten across on a wide screen. List brings the table back.
+								{:else}
+									Compare local and published versions, check Git state, and choose a next action. Select rows for bulk actions.
+								{/if}
+							</p>
 						</div>
+						{@render layoutToggle()}
 					</div>
 					<div class="panel-tools">
 						<div class="tool-band">
@@ -2925,6 +3006,7 @@
 						</div>
 					</div>
 
+					{#if fleetLayout === 'list'}
 					<p class="table-scroll-hint">Next actions are below each project. Scroll right for versions, Git status, and pins.</p>
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (The named scroll region needs keyboard focus for horizontal scrolling.) -->
 					<div class="table-wrap" tabindex="0" role="region" aria-label="Fleet projects">
@@ -3009,7 +3091,7 @@
 											{/if}
 										</td>
 										<td class="small">
-											{#if row.pending}<CellWait label={`Reading git for ${row.id}`} />{:else}{gitSummary(row)}{/if}
+											{#if row.pending}<CellWait label={`Reading git for ${row.id}`} />{:else}<GitSummary text={gitSummary(row)} cue={branchCue(row)} dirty={row.git.dirty} busy={Boolean(busy) || demoBoard} onswitch={() => void startSwitch(row.id)} />{/if}
 										</td>
 										<td>
 											{#if row.pending}
@@ -3060,6 +3142,124 @@
 							</tbody>
 						</table>
 					</div>
+					{:else}
+					{#if visibleProjects.length}
+						<label class="fleet-cards-all">
+							<input
+								type="checkbox"
+								aria-label="Select all fleet rows"
+								checked={fleetAllChecked}
+								indeterminate={fleetSomeChecked}
+								onchange={(event) => toggleFleetAll(event.currentTarget.checked)}
+							/>
+							Select all
+						</label>
+					{/if}
+					<div class="fleet-cards" role="list">
+						{#each visibleProjects as row (row.id)}
+							{@const projectMeta = fleetProjectMeta(row.id, row.npm.name, row.path)}
+							{@const bumpTo = nextCutVersion(row, rowBumpKind(row))}
+							<article class="fleet-card" class:picked={Boolean(selectedIds[row.id])} role="listitem">
+								<header class="fleet-card-head">
+									<div class="fleet-card-title">
+										<input type="checkbox" aria-label={`select ${row.id}`} bind:checked={selectedIds[row.id]} />
+										<span class="id">{row.id}</span>
+									</div>
+									<p class="ver mono" class:ahead={row.unpublishedAhead}>
+										{#if row.pending}
+											<CellWait label={`Reading version for ${row.id}`} />
+										{:else}
+											{row.localVersion?.trim() || '—'}
+										{/if}
+									</p>
+								</header>
+								<div class="fleet-card-body">
+								<div class="fleet-card-tools">
+									<CrossChips compact chips={chipsFor(row.id, 'fleet')} onOpen={(kind) => openCross(row.id, kind)} />
+									<IconButton
+										compact
+										icon="lucide:refresh-cw"
+										label={`Refresh ${row.id}`}
+										title="Re-read this row (package.json, git, npm). Does not fetch remotes or reload Sites/Ports."
+										disabled={Boolean(busy)}
+										onclick={() => void refreshRows([row.id])}
+									/>
+									<IconButton
+										compact
+										icon="lucide:clipboard"
+										label={`Copy path for ${row.id}`}
+										title={copiedKey === `path:${row.id}` ? 'Copied' : `Copy path\n${row.path}`}
+									onclick={() => void copyValue(`path:${row.id}`, row.path)}
+								/>
+								</div>
+								{#if !row.pending && (fleetVersionNote(row) || projectMeta || localOnlyCoversId(row.id, localOnlySet) || (row.npm.name && row.npm.status !== 'none'))}
+									<p class="card-facts">
+										{#if row.private && !row.missing && !row.error}
+											<button type="button" class="private-link"
+												aria-label={`Remove npm private flag for ${row.id}`}
+												use:tip={packagePrivacyHint()}
+												disabled={Boolean(busy) || demoBoard}
+												onclick={() => void startPackagePrivacy(row.id)}>private</button>
+										{:else if fleetVersionNote(row)}
+											<span class:ahead={row.unpublishedAhead}>{fleetVersionNote(row)}</span>
+										{/if}
+										{#if row.npm.name && row.npm.status !== 'none'}
+											<a
+												class="live-link npm-page"
+												href={npmPackageHref(row.npm.name)}
+												target="_blank"
+												rel="noopener noreferrer"
+												aria-label={`Open ${row.npm.name} on npm`}
+												use:tip={`Open ${row.npm.name} on npm`}
+											><Icon icon="lucide:external-link" /></a>
+										{/if}
+										{#if projectMeta}<span>{projectMeta}</span>{/if}
+										{#if localOnlyCoversId(row.id, localOnlySet)}<span>local only</span>{/if}
+									</p>
+								{/if}
+								<div class="small">
+									{#if row.pending}<CellWait label={`Reading git for ${row.id}`} />{:else}<GitSummary text={gitSummary(row)} cue={branchCue(row)} dirty={row.git.dirty} busy={Boolean(busy) || demoBoard} onswitch={() => void startSwitch(row.id)} />{/if}
+								</div>
+								{#if row.pending}
+									<CellWait label={`Reading pins for ${row.id}`} />
+								{:else if row.pins.length}
+									<div class="pins">
+										{#each row.pins as pin (pin.fromFile + pin.name)}
+											<span class={`pin ${pinTone(pin)}`} use:tip={`${pin.fromFile} package.json · ${pin.spec}${pin.note ? ` · ${pin.note}` : ''}`}>
+												{pinLabel(pin)}
+											</span>
+										{/each}
+									</div>
+								{/if}
+								<div class="need">
+									{#if row.pending}
+										<CellWait label={`Reading needs for ${row.id}`} />
+									{:else}
+										<FleetActions id={row.id} actions={needActions(row)} busy={Boolean(busy) || demoBoard} kind={rowBumpKind(row)} nextVersion={bumpTo} canBump={!row.missing && !row.error && Boolean(row.localVersion)} hint={rowRecoveryHint(row)} onkind={(kind) => bumpKind = { ...bumpKind, [row.id]: kind }} onbump={() => void startBump([row.id])} />
+										{#each leftoverBadges(row) as badge (badge.text)}
+											<Tooltip title={badge.title ?? badge.text}>
+												<span class={`badge ${badge.tone}`}>{badge.text}</span>
+											</Tooltip>
+										{/each}
+									{/if}
+								</div>
+								</div>
+							</article>
+						{:else}
+							<p class="empty">
+								{#if !rosterReady && !inventory}
+									<CellWait label="Reading fleet…" showLabel />
+								{:else if showLocalOnly}
+									No local-only projects. Check a card and Keep local, or choose Show all.
+								{:else if archivedIds.length && !showArchived}
+									No visible rows. Open Archived to Restore hidden projects.
+								{:else}
+									Nothing enrolled yet. Open Add projects, scan a folder, tick the ones you ship, then write.
+								{/if}
+							</p>
+						{/each}
+					</div>
+					{/if}
 
 					<p class="legend">
 						{ACTION_HELP} Every write opens a plan. Publish includes any needed version bump and push.
@@ -3084,6 +3284,7 @@
 								detail={siteBoardHelp(board)}
 							/>
 						</div>
+						{@render layoutToggle()}
 						</div>
 					<div class="panel-tools">
 						<div class="tool-band">
@@ -3215,6 +3416,7 @@
 							{/if}
 						</div>
 					</div>
+					{#if fleetLayout === 'list'}
 					<div class="table-wrap">
 						<table>
 							<thead>
@@ -3358,6 +3560,119 @@
 							</tbody>
 						</table>
 					</div>
+					{:else}
+					{#if viewRows.length}
+						<label class="fleet-cards-all">
+							<input
+								type="checkbox"
+								aria-label={`Select all ${board.title} rows`}
+								checked={siteAllChecked(board)}
+								indeterminate={viewRows.some((row) => selectedSites[row.id]) && !siteAllChecked(board)}
+								onchange={(event) => toggleSiteAll(board, event.currentTarget.checked)}
+							/>
+							Select all
+						</label>
+					{/if}
+					<div class="fleet-cards" role="list">
+						{#each viewRows as row (row.id)}
+							{@const liveHref = pluginRowOpenHref(row)}
+							{@const localHref = siteLocalHref(row.id, leaseBoardAll?.rows ?? [])}
+							{@const rowNote = pluginRowNote(board.plugin, row.cells)}
+							<article class="fleet-card" class:picked={Boolean(selectedSites[row.id])} role="listitem">
+								<header class="fleet-card-head">
+									<div class="fleet-card-title">
+										<input type="checkbox" aria-label={`select ${row.id}`} bind:checked={selectedSites[row.id]} />
+										{#if liveHref}
+											<a class="id live-link" href={liveHref} target="_blank" rel="noopener noreferrer" use:tip={`Open ${liveHref} in a new tab`}>{row.label ?? row.id}</a>
+										{:else}
+											<span class="id">{row.label ?? row.id}</span>
+										{/if}
+									</div>
+								</header>
+								<div class="fleet-card-body">
+									<div class="fleet-card-tools">
+										<CrossChips compact chips={chipsFor(row.id, 'sites')} onOpen={(kind) => openCross(row.id, kind)} />
+										{#if localOnlyCoversId(row.id, localOnlySet)}<span class="chip quiet">local only</span>{/if}
+										{#if rowNote}<span class="chip quiet">{rowNote}</span>{/if}
+									</div>
+									{#each siteCols as col (col.id)}
+										{@const cellLabel = siteCellValue(col.id, row.cells)}
+										{@const cellLinks = pluginCellLinks(row, col.id, cellLabel)}
+										{@const clip = col.id === 'agent' ? pluginListPreview(cellLinks) : null}
+										<p class="card-field">
+											<span class="k">{col.label}</span>
+											{#if cellLinks.length}
+												{@const shown = clip?.rest ? clip.shown : cellLinks}
+												<span class:cell-clip={Boolean(clip?.rest)} use:tip={clip?.tip ?? ''}>
+													{#each shown as item, i (`${col.id}:${item.label}:${i}`)}
+														{#if i > 0}<span class="dim"> · </span>{/if}
+														{#if item.href}
+															<a class="live-link" href={item.href} target="_blank" rel="noopener noreferrer" use:tip={`Open ${item.href}`}>{item.label}</a>
+														{:else}
+															<span>{item.label}</span>
+														{/if}
+													{/each}
+													{#if clip?.rest}<span class="clip-more">+{clip.rest}</span>{/if}
+												</span>
+											{:else}
+												{cellLabel}
+											{/if}
+										</p>
+									{/each}
+									<div class="card-actions">
+										<div class="bump">
+											{#if localHref}
+												<Tooltip title={`Open ${localHref}`}>
+													<a class="open-link" href={localHref} target="localslip-open" rel="noopener" aria-label={`Open ${row.label ?? row.id} locally`}>
+														<Icon icon="lucide:square-arrow-out-up-right" />
+													</a>
+												</Tooltip>
+											{/if}
+											{#if board.plugin === 'filepress' && inShipQueue(row.id)}
+												<Tooltip title="Plans Sync → Push → Ship for this site. Confirm in the modal.">
+													<button class="btn btn-sm btn-write" disabled={Boolean(busy)} onclick={() => startLand([row.id])}>
+														<Icon icon="lucide:plane-landing" />
+														Land
+													</button>
+												</Tooltip>
+											{/if}
+											{#if board.plugin === 'filepress' && siteNeedsEngineSync(row.cells)}
+												<Tooltip title="Retargets getfilepress and merges headers if needed. Confirm in the modal.">
+													<button class="btn btn-sm btn-write" disabled={Boolean(busy)} onclick={() => startPluginJob(board.plugin, 'sync', [row.id], siteSyncLabel(row.cells))}>
+														<Icon icon="lucide:refresh-cw" />
+														{siteSyncLabel(row.cells)}
+													</button>
+												</Tooltip>
+											{/if}
+											{#each row.actions.filter((act) => sitePluginJobVisible(board.plugin, act.id) && (act.id !== 'ship' || inShipQueue(row.id))) as act (act.id)}
+												{@const icon = actionIcon(act)}
+												<Tooltip title={pluginActionTip(board.plugin, act)}>
+													<button class="btn btn-sm" disabled={Boolean(busy)} onclick={() => {
+														if (board.plugin === 'featurefacts' && act.id === 'label') labelQueue = [];
+														startPluginJob(board.plugin, act.id, [row.id], act.label);
+													}}>
+														{#if icon}<Icon {icon} />{/if}
+														{act.label}
+													</button>
+												</Tooltip>
+											{/each}
+										</div>
+									</div>
+								</div>
+							</article>
+						{:else}
+							<p class="empty">
+								{#if showLocalOnly}
+									No local-only sites. Check a card and Keep local, or choose Show all.
+								{:else if archivedIds.length && !showArchived}
+									No visible rows. Open Archived to Restore hidden sites.
+								{:else}
+									No rows from this plugin.
+								{/if}
+							</p>
+						{/each}
+					</div>
+					{/if}
 				</section>
 			{:else}
 				{@const plugMeta = pluginTabs.find((plug) => plug.id === canonicalizeTab(tab))}
@@ -3474,8 +3789,9 @@
 									detail="A stack is fleet + lease ids that share a stem (hyphens fold; -site and -api strip). Each button plans first, then confirm. Claim and release stay on the localslip CLI."
 								/>
 							</div>
+							{@render layoutToggle()}
 						</div>
-						{#if portFamilyCards.length}
+						{#if portFamilyCards.length && fleetLayout === 'list'}
 							<div class="table-wrap">
 								<table>
 									<thead>
@@ -3525,6 +3841,38 @@
 									</tbody>
 								</table>
 							</div>
+						{:else if portFamilyCards.length}
+							<div class="fleet-cards" role="list">
+								{#each portFamilyCards as family (family.stem)}
+									<article class="fleet-card" role="listitem">
+										<header class="fleet-card-head">
+											<div class="fleet-card-title">
+												<span class="id">{family.label}</span>
+											</div>
+										</header>
+										<div class="fleet-card-body">
+											<p class="card-field"><span class="k">status</span>{family.bits}</p>
+											<p class="card-field"><span class="k">leases</span>{family.leaseIds.join(' · ') || '—'}</p>
+											<div class="card-actions">
+												<div class="port-actions">
+													<Tooltip title="Plans start for every unparked lease in this family. Confirm in the modal.">
+														<button class="btn btn-sm btn-write" disabled={Boolean(busy) || !stackCanStart(family)} onclick={() => startFamilyJob('start', family.leaseIds)}>
+															<Icon icon="lucide:play" />
+															Start
+														</button>
+													</Tooltip>
+													<Tooltip title="Plans stop for every unparked lease in this family. Confirm in the modal.">
+														<button class="btn btn-sm btn-write" disabled={Boolean(busy) || !stackCanStop(family)} onclick={() => startFamilyJob('stop', family.leaseIds)}>
+															<Icon icon="lucide:square" />
+															Stop
+														</button>
+													</Tooltip>
+												</div>
+											</div>
+										</div>
+									</article>
+								{/each}
+							</div>
 						{:else if pluginsReady}
 							<p class="dim small">No stacks yet. A family appears when a fleet row and a lease share a stem.</p>
 						{/if}
@@ -3545,6 +3893,7 @@
 									detail={board.note}
 								/>
 							</div>
+							{@render layoutToggle()}
 						</div>
 						{#if leaseActions}
 							{@const checkedFamilies = familyIdsFromChecked()}
@@ -3642,6 +3991,7 @@
 						{:else}
 							<PortFilterBar variant="observed" bind:filters={observedFilters} shown={viewRows.length} total={board.rows.length} />
 						{/if}
+						{#if fleetLayout === 'list'}
 						<div class="table-wrap">
 							<table>
 								<thead>
@@ -3738,6 +4088,78 @@
 								</tbody>
 							</table>
 						</div>
+						{:else}
+						{#if leaseActions && viewRows.length}
+							<label class="fleet-cards-all">
+								<input
+									type="checkbox"
+									aria-label={`Select all ${board.title} rows`}
+									checked={portAllChecked(viewRows)}
+									indeterminate={viewRows.some((row) => selectedPorts[row.id]) && !portAllChecked(viewRows)}
+									onchange={(event) => togglePortAll(viewRows, event.currentTarget.checked)}
+								/>
+								Select all
+							</label>
+						{/if}
+						<div class="fleet-cards" role="list">
+							{#each viewRows as row (row.id)}
+								<article class="fleet-card" class:picked={leaseActions && Boolean(selectedPorts[row.id])} role="listitem">
+									<header class="fleet-card-head">
+										<div class="fleet-card-title">
+											{#if leaseActions}
+												<input type="checkbox" aria-label={`select ${row.id}`} bind:checked={selectedPorts[row.id]} />
+											{/if}
+											<span class="id">{row.label ?? row.id}</span>
+										</div>
+									</header>
+									<div class="fleet-card-body">
+										<div class="fleet-card-tools">
+											<CrossChips compact chips={chipsFor(row.id, 'ports')} onOpen={(kind) => openCross(row.id, kind)} />
+										</div>
+										{#each portCols as col (col.id)}
+											<p class="card-field">
+												<span class="k">{col.label}</span>
+												{#if col.id === 'recipe'}
+													<Tooltip wide title={healthTip(row)}>{portCellValue(col.id, row.cells)}</Tooltip>
+												{:else}
+													{portCellValue(col.id, row.cells)}
+												{/if}
+											</p>
+										{/each}
+										<div class="card-actions">
+											<div class="port-actions">
+												{#if row.href}
+													<Tooltip title={`Open ${row.href}`}>
+														<a class="open-link" href={row.href} target="localslip-open" rel="noopener" aria-label={`Open ${row.label ?? row.id}`}>
+															<Icon icon="lucide:square-arrow-out-up-right" />
+														</a>
+													</Tooltip>
+													<Tooltip title={copiedKey === `url:${row.id}` ? 'Copied' : `Copy ${row.href}`}>
+														<button type="button" class="btn btn-sm" onclick={() => void copyValue(`url:${row.id}`, row.href ?? '')}>
+															Copy
+														</button>
+													</Tooltip>
+												{/if}
+												{#if leaseActions}
+													{#each row.actions as act (act.id)}
+														{@const icon = actionIcon(act)}
+														<Tooltip title={`Shows what ${act.label.toLowerCase()} would do. Confirm in the modal.`}>
+															<button class="btn btn-sm" disabled={Boolean(busy)} onclick={() => startPluginJob(board.plugin, act.id, [row.id], act.label)}>
+																{#if icon}<Icon {icon} />{/if}
+																{act.label}
+															</button>
+														</Tooltip>
+													{/each}
+												{/if}
+											</div>
+										</div>
+									</div>
+								</article>
+							{:else}
+								<p class="empty">{board.rows.length ? (leaseActions ? 'No leases match.' : 'Nothing matches.') : 'Nothing here.'}</p>
+							{/each}
+						</div>
+						{/if}
 					</section>
 				{/if}
 				<p class="dim small port-cli">

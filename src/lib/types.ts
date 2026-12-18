@@ -39,6 +39,8 @@ export type PinEdge = {
 export type GitCell = {
 	repo: boolean;
 	branch?: string;
+	/** `origin/HEAD` when that ref exists, otherwise `main`, then `master`. */
+	defaultBranch?: string;
 	dirty: boolean;
 	staged: number;
 	unstaged: number;

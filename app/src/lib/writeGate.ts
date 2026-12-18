@@ -18,6 +18,8 @@ export {
 	fleetWriteIds,
 	fleetWriteLabel,
 	gitSummaryLabel,
+	gitBranchCue,
+	checkoutNotice,
 	nextCutVersion,
 	landPluginApplyOk,
 	plainGitError,

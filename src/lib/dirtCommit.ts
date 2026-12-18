@@ -216,8 +216,47 @@ async function draftViaChat(
 	return { message, model };
 }
 
-function firstModelName(names: readonly (string | undefined)[]): string {
-	return names.map((name) => name?.trim() ?? '').find(Boolean) ?? '';
+async function draftWithChatModel(
+	baseUrl: string,
+	models: readonly string[],
+	prompt: string,
+	api: CommitDraftApi,
+	timeoutMs: number,
+): Promise<{ message: string; model: string } | { error: string }> {
+	let skipped = '';
+	for (const model of models) {
+		try {
+			const drafted = await draftViaChat(baseUrl, model, prompt, api, timeoutMs);
+			if (!('error' in drafted)) return drafted;
+			if (!chatUnsupported(drafted.error)) return drafted;
+			skipped = drafted.error;
+		} catch (err) {
+			const text = err instanceof Error ? err.message : String(err);
+			if (!chatUnsupported(text)) throw err;
+			skipped = text;
+		}
+	}
+	if (skipped) return { error: `${models[models.length - 1] ?? 'That model'} does not chat. Set LOCALHELM_OLLAMA_MODEL to a chat model.` };
+	return { error: 'Ollama has no chat model. Set LOCALHELM_OLLAMA_MODEL, or run ollama pull llama3.2.' };
+}
+
+/** Embedding packages answer `/api/embed`, and Ollama rejects them on `/api/chat`. */
+export function embeddingModelName(name: string): boolean {
+	return /embed/i.test(name.trim());
+}
+
+function chatModelNames(names: readonly (string | undefined)[]): string[] {
+	return names.map((name) => name?.trim() ?? '').filter((name) => name && !embeddingModelName(name));
+}
+
+function chatUnsupported(text: string): boolean {
+	return /does not support chat/i.test(text);
+}
+
+function noChatModelError(listed: readonly (string | undefined)[]): string {
+	const names = listed.map((name) => name?.trim() ?? '').filter(Boolean);
+	if (!names.length) return 'Ollama has no model. Run ollama pull llama3.2.';
+	return `Ollama has no chat model. ${names.join(', ')} cannot chat. Set LOCALHELM_OLLAMA_MODEL to a chat model, or run ollama pull llama3.2.`;
 }
 
 /** Display the selected destination before any repository content is sent. */
@@ -240,11 +279,15 @@ export async function ollamaCommitMessage(
 		const urlEnv = (process.env.LOCALHELM_OLLAMA_URL ?? '').trim().replace(/\/$/, '');
 		const tags = api.ollamaTags ?? ollamaTags;
 
+		if (modelEnv && embeddingModelName(modelEnv)) {
+			return { error: `${modelEnv} embeds text and cannot draft a commit. Set LOCALHELM_OLLAMA_MODEL to a chat model.` };
+		}
+
 		if (urlEnv) {
 			const listed = modelEnv ? [] : await tags(urlEnv, TAGS_MS);
-			const model = modelEnv || firstModelName(listed.map((item) => item.name));
-			if (!model) return { error: 'Ollama has no model. Run ollama pull llama3.2.' };
-			const drafted = await draftViaChat(urlEnv, model, prompt, api, timeoutMs);
+			const models = modelEnv ? [modelEnv] : chatModelNames(listed.map((item) => item.name));
+			if (!models.length) return { error: noChatModelError(listed.map((item) => item.name)) };
+			const drafted = await draftWithChatModel(urlEnv, models, prompt, api, timeoutMs);
 			if ('error' in drafted) return drafted;
 			return { ...drafted, host: commitDraftDestination() };
 		}
@@ -253,9 +296,9 @@ export async function ollamaCommitMessage(
 			const host = await (api.resolveTarget ?? resolveTarget)(machineEnv);
 			const base = ollanetHostUrl(host);
 			const listed = modelEnv ? [] : await tags(base, TAGS_MS);
-			const model = modelEnv || firstModelName(listed.map((item) => item.name));
-			if (!model) return { error: `Ollama on ${machineEnv} has no model.` };
-			const drafted = await draftViaChat(base, model, prompt, api, timeoutMs);
+			const models = modelEnv ? [modelEnv] : chatModelNames(listed.map((item) => item.name));
+			if (!models.length) return { error: noChatModelError(listed.map((item) => item.name)).replace('Ollama has', `Ollama on ${machineEnv} has`) };
+			const drafted = await draftWithChatModel(base, models, prompt, api, timeoutMs);
 			if ('error' in drafted) return drafted;
 			const label = host.isSelf || host.source === 'localhost' ? 'localhost' : host.dnsName || host.hostname || host.ip;
 			return { ...drafted, host: label };
@@ -265,9 +308,9 @@ export async function ollamaCommitMessage(
 		// A remote destination must be selected explicitly with MACHINE or URL.
 		const base = 'http://127.0.0.1:11434';
 		const listed = modelEnv ? [] : await tags(base, TAGS_MS);
-		const model = modelEnv || firstModelName(listed.map((item) => item.name));
-		if (!model) return { error: 'Ollama has no model. Run ollama pull llama3.2.' };
-		const drafted = await draftViaChat(base, model, prompt, api, timeoutMs);
+		const models = modelEnv ? [modelEnv] : chatModelNames(listed.map((item) => item.name));
+		if (!models.length) return { error: noChatModelError(listed.map((item) => item.name)) };
+		const drafted = await draftWithChatModel(base, models, prompt, api, timeoutMs);
 		if ('error' in drafted) return drafted;
 		return { ...drafted, host: '127.0.0.1:11434' };
 	} catch (err) {

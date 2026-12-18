@@ -3,6 +3,7 @@
 	import InfoHint from '$lib/InfoHint.svelte';
 	import { ACTION_HELP } from '$lib/actionGuidance';
 	import CompactActions from '$lib/CompactActions.svelte';
+	import GitSummary from '$lib/GitSummary.svelte';
 	import CrossChips from '$lib/CrossChips.svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { npmPackageHref } from '$lib/npmPage';
@@ -37,6 +38,8 @@
 		rowRecoveryHint,
 		cascadeFor,
 		gitSummary,
+		branchCue,
+		onSwitchBranch,
 		portLookCards = [],
 		chipsFor,
 		filepressBoard,
@@ -85,6 +88,8 @@
 		rowRecoveryHint: (row: Project) => string;
 		cascadeFor: (id: string) => CascadeTarget | undefined;
 		gitSummary: (row: Project) => string;
+		branchCue: (row: Project) => { current: string; target?: string } | null;
+		onSwitchBranch: (id: string) => void;
 		portLookCards: PortLookGroup[];
 		chipsFor: (id: string) => CrossChip[];
 		filepressBoard: PluginBoard | null;
@@ -273,7 +278,7 @@
 									{:else}
 										{row.npm.name ?? row.path}
 									{/if}
-									· {gitSummary(row)}
+									· <GitSummary text={gitSummary(row)} cue={branchCue(row)} dirty={row.git.dirty} {busy} onswitch={() => onSwitchBranch(row.id)} />
 									{#if cascadeTarget}
 										· dependents {cascadeTarget.behind ? `${cascadeTarget.behind} behind` : ''}{cascadeTarget.behind && cascadeTarget.linked ? ', ' : ''}{cascadeTarget.linked ? `${cascadeTarget.linked} local link` : ''}
 									{/if}

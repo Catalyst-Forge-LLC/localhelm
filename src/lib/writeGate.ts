@@ -34,6 +34,8 @@ export {
 	confirmNamedLine,
 	fleetWriteIds,
 	fleetWriteLabel,
+	checkoutNotice,
+	gitBranchCue,
 	gitSummaryLabel,
 	globalInstallLine,
 	globalTargetVersion,

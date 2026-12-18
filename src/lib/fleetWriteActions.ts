@@ -6,7 +6,7 @@ import { bulkProgressLabel } from './bulkProgress.js';
 import { applyConfirmStep, commitDraftProgressHint, markConfirmKey, markConfirmSubject } from './confirmProgress.js';
 import type { DashboardJobHost } from './dashboardJob.js';
 import type { BumpKind, BumpPlan, GitRow, GlobalInstallRow, PublishRow, ScriptShipRow } from './dashboardTypes.js';
-import { globalDepUpdateCheck } from './fleetWrites.js';
+import { checkoutNotice, globalDepUpdateCheck } from './fleetWrites.js';
 import { formatPluginPlanLines } from './pluginPlan.js';
 import { publishNeedsGithub, publishNeedsNpm } from './publishDisplay.js';
 import { GIT_TRUST_HINT } from './gitTrustDisplay.js';
@@ -484,6 +484,64 @@ export function createFleetWrites(host: DashboardJobHost) {
 		});
 	}
 
+	function branchConfirmNote(ids: string[]): string {
+		const projects = host.inventory?.()?.projects ?? [];
+		return checkoutNotice(
+			ids.map((id) => ({
+				id,
+				git: projects.find((row) => row.id === id)?.git,
+			})),
+		);
+	}
+
+	async function startSwitch(id: string): Promise<void> {
+		if (!host.readyNamed([id]).length) return;
+		await host.run(
+			`planning switch ${id}`,
+			async () => {
+				const data = (await host.call('/api/switch', {
+					method: 'POST',
+					body: JSON.stringify({ apply: false, ids: [id] }),
+				})) as { rows: { id: string; action: string; from?: string; to?: string; reason?: string }[] };
+				const row = data.rows[0];
+				const can = row?.action === 'switch' && Boolean(row.to);
+				host.note(
+					can ? `switch plan — ${row?.reason ?? id}, nothing written` : `switch plan — ${id}: ${row?.reason ?? 'cannot switch'}`,
+					data,
+				);
+				host.offerConfirm({
+					title: can ? `Switch ${id} to ${row?.to}?` : `Cannot switch ${id}`,
+					hint: can
+						? `Checks out ${row?.to}. Leaves ${row?.from ?? 'the current branch'} in place. Does not merge, rebase, or discard commits.`
+						: row?.reason === 'dirty'
+							? 'Commit or stash uncommitted files first. Switching stays off while the tree is dirty.'
+							: `${id}: ${row?.reason ?? 'cannot switch'}`,
+					items: [row ? `${row.id}  ${row.reason ?? ''}` : 'Nothing to switch.'],
+					itemKeys: [id],
+					confirmLabel: can ? `Switch to ${row?.to}` : 'Switch',
+					canApply: can,
+					applyIds: can ? [id] : [],
+					run: () => void applySwitchBranch(id),
+				});
+			},
+			planOpts('Switch', [id]),
+		);
+	}
+
+	async function applySwitchBranch(id: string): Promise<void> {
+		await host.run(`switching ${id}`, async () => {
+			const data = (await host.call('/api/switch', {
+				method: 'POST',
+				body: JSON.stringify({ apply: true, ids: [id] }),
+			})) as { rows: { id: string; action: string; reason?: string; to?: string }[] };
+			const row = data.rows[0];
+			const ok = row?.reason?.startsWith('switched to ');
+			host.note(ok ? `switch --apply — ${row?.reason}` : `switch --apply — ${id}: ${row?.reason ?? 'switch failed'}`, data);
+			await host.reloadAfterWrite([id], 'git');
+			if (!ok) host.setError(`${id}: ${row?.reason ?? 'switch failed'}`);
+		});
+	}
+
 	async function startShip(onlyIds?: string[]): Promise<void> {
 		if (onlyIds) {
 			onlyIds = host.readyNamed(onlyIds);
@@ -514,7 +572,12 @@ export function createFleetWrites(host: DashboardJobHost) {
 				host.offerConfirm({
 					title: eligible.length === 1 ? `Ship ${eligible[0]?.id}?` : eligible.length ? 'Ship these projects?' : 'Nothing to ship',
 					hint: eligible.length
-						? `${skipNote}Runs pnpm ship in each checkout (wrangler / Pages). Not FilePress Land. Confirm to deploy. Never --force.`
+						? [
+								`${skipNote}Runs pnpm ship in each checkout (wrangler / Pages). Not FilePress Land. Confirm to deploy. Never --force.`,
+								branchConfirmNote(eligible.map((row) => row.id)),
+							]
+								.filter(Boolean)
+								.join(' ')
 						: onlyIds?.length === 1
 							? `${onlyIds[0]}: ${data.rows[0]?.reason ?? 'no scripts.ship'}`
 							: named
@@ -875,7 +938,7 @@ export function createFleetWrites(host: DashboardJobHost) {
 								: `Publish ${eligible.length} packages?`
 							: 'Nothing to publish',
 					hint: eligible.length
-						? [needsNpm ? host.publishAuthHint() : '', bumpNote, githubNote, needsNpm ? 'Builds and verifies one archive before pushing or publishing it. Missing executable files or changed release sources stop the release.' : 'The GitHub workflow owns artifact verification.'].filter(Boolean).join(' ')
+						? [needsNpm ? host.publishAuthHint() : '', bumpNote, githubNote, needsNpm ? 'Builds and verifies one archive before pushing or publishing it. Missing executable files or changed release sources stop the release.' : 'The GitHub workflow owns artifact verification.', branchConfirmNote(eligible.map((row) => row.id))].filter(Boolean).join(' ')
 						: ids.length === 1
 							? `${ids[0]}: ${data.rows[0]?.reason ?? 'cannot publish'}`
 							: 'No listed package is ready to publish.',
@@ -1047,6 +1110,7 @@ export function createFleetWrites(host: DashboardJobHost) {
 		startPull,
 		startPush,
 		startShip,
+		startSwitch,
 		startGlobal,
 		applyGlobal,
 		startPublish,

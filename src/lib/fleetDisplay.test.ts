@@ -3,7 +3,12 @@ import { describe, it } from 'node:test';
 import {
 	bridgeGaugeFrac,
 	bridgeIdleLine,
+	bridgeIdleParts,
 	bridgeServeHeading,
+	fetchFailureSummary,
+	fetchProgressLabel,
+	fetchFailureSummary,
+	fetchProgressLabel,
 	fleetProjectMeta,
 	fleetVersionLabel,
 	fleetVersionNote,
@@ -108,6 +113,51 @@ describe('fleetDisplay', () => {
 		]);
 		assert.equal(headerNeedChips({ ...counts, gitErrors: 2 })[0]?.label, '2 Git errors');
 		assert.deepEqual(headerNeedChips({ ...counts, gitErrors: 0 }), []);
+	});
+
+	it('names the repo while origins are checked and fetched', () => {
+		assert.equal(
+			fetchProgressLabel({ phase: 'checking', done: 3, total: 57, id: 'acmegeek' }),
+			'checking origins (3 of 57) · acmegeek',
+		);
+		assert.equal(
+			fetchProgressLabel({ phase: 'fetching', done: 1, total: 40, id: 'ollanet' }),
+			'fetching remotes (1 of 40) · ollanet',
+		);
+	});
+
+	it('reports fetch failures and ignores skips', () => {
+		assert.equal(
+			fetchFailureSummary([
+				{ id: 'a', action: 'skip', reason: 'no origin' },
+				{ id: 'b', action: 'fetch', reason: 'fetched' },
+			]),
+			null,
+		);
+		assert.equal(
+			fetchFailureSummary([
+				{
+					id: 'ollanet',
+					action: 'fetch',
+					reason: 'To https://github.com/Catalyst-Forge-LLC/ollanet.git\nfatal: unable to access',
+				},
+			]),
+			'1 remote did not fetch. ollanet: fatal: unable to access',
+		);
+	});
+
+	it('marks an unfetched remote line as the fetch action', () => {
+		const parts = bridgeIdleParts({ fleetCount: 57, fetchedAt: null, npmUser: 'acmegeek' });
+		assert.equal(
+			parts.find((part) => part.action === 'fetch-remotes')?.text,
+			'remotes not fetched this session',
+		);
+		assert.equal(
+			bridgeIdleParts({ fleetCount: 57, fetchedAt: '6:12 PM', npmUser: 'acmegeek' }).some(
+				(part) => part.action === 'fetch-remotes',
+			),
+			false,
+		);
 	});
 
 	it('builds the keel idle line in contract order', () => {

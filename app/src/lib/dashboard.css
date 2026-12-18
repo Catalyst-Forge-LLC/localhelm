@@ -689,6 +689,19 @@
 		text-transform: uppercase;
 	}
 
+	.keel-fetch {
+		margin: 0;
+		padding: 0;
+		border: 0;
+		border-bottom: 1px solid currentColor;
+		background: transparent;
+		color: var(--gold-soft, #fcd34d);
+		font: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		cursor: pointer;
+	}
+
 	.line.info {
 		text-shadow: 0 0 8px var(--cyan-glow);
 	}
@@ -1273,6 +1286,229 @@
 	.group-buttons .btn {
 		min-height: 2rem;
 		white-space: nowrap;
+	}
+
+	.layout-toggle {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.layout-toggle .chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+
+	.fleet-cards-all {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0 0 0.45rem;
+		color: var(--dim);
+		font-size: 0.78rem;
+	}
+
+	.fleet-cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+		gap: 0.55rem;
+		align-items: stretch;
+	}
+
+	.fleet-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		overflow: hidden;
+		border: 1px solid var(--steel);
+		border-radius: var(--plate-radius);
+		background: var(--well);
+	}
+
+	.fleet-card:hover,
+	.fleet-card.picked {
+		border-color: color-mix(in srgb, var(--gold) 65%, var(--steel));
+	}
+
+	.fleet-card-head {
+		display: flex;
+		flex-direction: column;
+		gap: 0.02rem;
+		padding: 0.16rem 0.32rem 0.12rem;
+		background: linear-gradient(180deg, #f4ecda 0%, #cfc6ae 100%);
+		color: #1a140c;
+	}
+
+	.fleet-card.picked .fleet-card-head {
+		background: linear-gradient(180deg, #f7e7b4 0%, #d9c48a 100%);
+	}
+
+	.fleet-card-title {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.28rem;
+	}
+
+	.fleet-card-head .id,
+	.fleet-card-head a.id,
+	.fleet-card-head a.id:visited {
+		flex: 1;
+		min-width: 0;
+		overflow-wrap: break-word;
+		line-height: 1.15;
+		color: #1a140c;
+		font-weight: 700;
+	}
+
+	.fleet-card-head .ver {
+		margin: 0 0 0 1.15rem;
+		color: #3f3426;
+		font-size: 0.72rem;
+		line-height: 1.15;
+		overflow-wrap: anywhere;
+	}
+
+	.fleet-card-head .ver.ahead {
+		color: #6d5010;
+		font-weight: 650;
+	}
+
+	.fleet-card-head .meta::before {
+		content: '· ';
+	}
+
+	.fleet-card-head .private-link,
+	.fleet-card-head .live-link,
+	.fleet-card-head .live-link:visited {
+		color: #1a140c;
+	}
+
+	.fleet-card-head .private-link:hover,
+	.fleet-card-head .live-link:hover {
+		color: #6d5010;
+	}
+
+	.fleet-card-head :global(.cell-wait) {
+		color: #3f3426;
+	}
+
+	.fleet-card-tools {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.15rem;
+		min-width: 0;
+	}
+
+	.fleet-card-tools :global(.chips) {
+		flex: 1;
+		min-width: 0;
+		margin-top: 0;
+	}
+
+	.fleet-card-body {
+		display: flex;
+		flex-direction: column;
+		gap: 0.32rem;
+		flex: 1;
+		min-width: 0;
+		padding: 0.4rem 0.5rem 0.55rem;
+	}
+
+	.fleet-card .pins,
+	.fleet-card .badges {
+		max-width: none;
+	}
+
+	.fleet-card .need {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0.28rem;
+		margin-top: auto;
+		width: 100%;
+	}
+
+	.fleet-card .need .row-actions {
+		display: flex;
+		flex-wrap: wrap;
+		width: 100%;
+		align-items: center;
+		gap: 0.35rem;
+		order: 2;
+	}
+
+	.fleet-card .need .overflow {
+		margin-left: auto;
+	}
+
+	.fleet-card .need .recovery-hint {
+		order: 3;
+		margin: 0;
+	}
+
+	.card-facts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.28rem 0.4rem;
+		margin: 0;
+		color: var(--dim);
+		font-size: 0.72rem;
+		line-height: 1.3;
+	}
+
+	.card-facts .ahead {
+		color: var(--gold-soft);
+		font-weight: 650;
+	}
+
+	.card-facts .private-link,
+	.card-facts .live-link {
+		font-size: 0.72rem;
+	}
+
+	.card-field {
+		margin: 0;
+		font-size: 0.74rem;
+		overflow-wrap: anywhere;
+	}
+
+	.card-field .k {
+		display: block;
+		margin-bottom: 0.05rem;
+		color: var(--dim);
+		font-size: 0.62rem;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+
+	.card-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.25rem;
+		margin-top: auto;
+		width: 100%;
+	}
+
+	.card-actions .bump,
+	.card-actions .port-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0.25rem;
+		width: 100%;
+		margin: 0;
+	}
+
+	.fleet-cards > .empty {
+		grid-column: 1 / -1;
 	}
 
 	.table-wrap {
