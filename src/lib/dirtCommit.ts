@@ -145,7 +145,10 @@ export function isLocalOllanetServer(server: Pick<ScannedServer, 'self' | 'sourc
 }
 
 export function pickOllanetServer(servers: readonly ScannedServer[]): ScannedServer | undefined {
-	const ok = servers.filter((server) => server.models.some((model) => model.name.trim()));
+	const ok = servers.filter((server) =>
+		(!('backend' in server) || server.backend !== 'openai')
+		&& server.models.some((model) => model.name.trim()),
+	);
 	return ok.find((server) => !isLocalOllanetServer(server)) ?? ok[0];
 }
 
@@ -294,6 +297,9 @@ export async function ollamaCommitMessage(
 
 		if (machineEnv) {
 			const host = await (api.resolveTarget ?? resolveTarget)(machineEnv);
+			if ('backend' in host && host.backend === 'openai') {
+				return { error: `Commit drafting requires an Ollama endpoint. ${machineEnv} resolved to an OpenAI-compatible server on port ${host.port}. Choose the Ollama host:port or set LOCALHELM_OLLAMA_URL.` };
+			}
 			const base = ollanetHostUrl(host);
 			const listed = modelEnv ? [] : await tags(base, TAGS_MS);
 			const models = modelEnv ? [modelEnv] : chatModelNames(listed.map((item) => item.name));

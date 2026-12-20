@@ -103,6 +103,9 @@ describe('dirtCommit helpers', () => {
 		assert.equal(pickOllanetServer([localServer, selfTailscale, remote]), remote);
 		assert.equal(pickOllanetServer([remote, localServer]), remote);
 		assert.equal(pickOllanetServer([localServer]), localServer);
+		const openAI = { ...remote, backend: 'openai' as const };
+		assert.equal(pickOllanetServer([openAI, localServer]), localServer);
+		assert.equal(pickOllanetServer([openAI]), undefined);
 	});
 
 	it('uses a live local host and skips LAN when no remote is up', async () => {
@@ -232,6 +235,23 @@ describe('dirtCommit helpers', () => {
 			});
 			assert.ok('error' in drafted);
 			assert.match(drafted.error, /qwen3-embedding:0.6b embeds text/);
+		});
+	});
+
+	it('rejects an OpenAI-compatible named endpoint before sending a commit draft', async () => {
+		await withoutOllamaEnv(async () => {
+			process.env.LOCALHELM_OLLAMA_MACHINE = 'fixture';
+			process.env.LOCALHELM_OLLAMA_MODEL = 'fixture-model';
+			const result = await ollamaCommitMessage('fixture prompt', {
+				resolveTarget: async () => ({
+					hostname: 'fixture', dnsName: '', ip: '192.0.2.10', port: 8000,
+					source: 'config', isSelf: false, online: true, os: '', backend: 'openai',
+				}),
+				ollamaTags: async () => assert.fail('Must not query Ollama tags on this endpoint'),
+				ollamaChat: async () => assert.fail('Must not send the prompt to this endpoint'),
+			});
+			assert.ok('error' in result);
+			assert.match(result.error, /requires an Ollama endpoint/);
 		});
 	});
 
