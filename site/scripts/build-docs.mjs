@@ -40,6 +40,7 @@ function inlineFormat(text) {
 	let s = escapeHtml(text);
 	s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
 	s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+	s = s.replace(/!\[([^\]]*)\]\((\S+?)(?: &quot;(.*?)&quot;)?\)/g, (_, alt, src, title) => `<img src="${src}" alt="${alt}"${title ? ` title="${title}"` : ''} loading="lazy">`);
 	s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 	return s;
 }

@@ -3,7 +3,30 @@ title: "Run, commit, and ship every project from one board."
 description: "Local command center for your projects. Start and stop apps, commit and push, and when a project is ready to go out, publish packages to npm, update dependents, and deploy sites. Every write shows its plan first and runs after you confirm."
 ---
 
-<section class="value-hero" aria-label="LocalHelm overview"><div class="value-intro"><p class="value-kind">Local command center for your projects</p><h1 class="hero-phrased"><span class="hero-phrase">Run, commit, and ship</span> <span class="hero-phrase">every project</span> <span class="hero-phrase">from one board.</span></h1><p class="value-lede">Start and stop your apps locally, then commit and push the work. When a project is ready to go out, LocalHelm can also bump its version, publish packages to npm, update the projects that depend on them, and deploy sites. Work across many repos at once. Every write shows its plan first and runs after you confirm, on the computer hosting your projects.</p><div class="cta-row"><a class="cta cta-primary" href="/install">Install LocalHelm</a><a class="cta cta-secondary" href="#operator-board">See the operator board</a></div><p class="value-limit">The operator board runs locally. The phone Deck is read-only. Dev-server controls require LocalSlip.</p></div><figure class="value-proof" id="operator-board" tabindex="-1"><figcaption>LocalHelm operator board</figcaption><a href="/dashboard.jpg"><img src="/dashboard.jpg" alt="LocalHelm operator board with Today needs, FilePress sites, and LocalSlip ports" width="1280" height="720"></a><p class="value-note">Running apps, uncommitted work, releases, and sites on one board. Inspect each plan before confirming a write.</p></figure></section>
+<section class="stage" aria-label="LocalHelm overview">
+<div class="deck"><img class="wheel" src="/art/wheel.webp" alt="" width="1200" height="1200"></div>
+<div class="copy">
+<h1>Run, commit, and ship every project from one board.</h1>
+<p class="lede">Start and stop your apps, commit and push the work, publish packages, and deploy sites. Every write shows its plan first and runs after you confirm.</p>
+<a class="cta" href="/install">Install LocalHelm</a>
+<div class="telegraph">
+<div class="orders" role="group" aria-label="Give an order">
+<button type="button" aria-pressed="false" data-turn="-52" data-plan="Start detangler-site at the port LocalSlip gave it.">Start</button>
+<button type="button" aria-pressed="false" data-turn="-20" data-plan="Commit the changed files in craftassay, then push them.">Commit</button>
+<button type="button" aria-pressed="true" data-turn="12" data-plan="Bump craftassay’s version, publish it to npm, then update the projects that depend on it.">Publish</button>
+<button type="button" aria-pressed="false" data-turn="44" data-plan="Build the sites that changed and deploy them.">Ship</button>
+</div>
+<div class="order">
+<p aria-live="polite"><strong>The plan. Nothing has run yet.</strong> <span>Bump craftassay’s version, publish it to npm, then update the projects that depend on it.</span></p>
+<button type="button">Confirm</button>
+</div>
+</div>
+</div>
+</section>
+
+<figure class="board" id="operator-board" tabindex="-1"><figcaption>LocalHelm operator board</figcaption><a href="/dashboard.jpg"><img src="/dashboard.jpg" alt="LocalHelm operator board with Today needs, FilePress sites, and LocalSlip ports" width="1280" height="720"></a><p class="value-note">Running apps, uncommitted work, releases, and sites on one board. Inspect each plan before confirming a write.</p></figure>
+
+The operator board runs locally. The phone Deck is read-only. Dev-server controls require LocalSlip.
 
 The controls depend on where you open it:
 
@@ -29,3 +52,5 @@ Start and stop need LocalSlip. The Sites tab needs a FilePress site. Both are op
 LocalSlip is the slip. LocalHelm is the wheel.
 
 [Docs](/docs) · [Install](/install) · [Why a wheel](/posts/why-a-wheel)
+
+<script src="/helm.js" defer></script>
